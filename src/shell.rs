@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::process::Command;
 
-use crate::builtins::{handle_builtin, BuiltinResult};
+use crate::builtins::{BuiltinResult, handle_builtin};
 
 pub fn run() {
     println!("Orbit Shell v0.2");
@@ -41,16 +41,24 @@ fn read_input() -> String {
 }
 
 fn run_command(input: &str) {
-    let result = Command::new("cmd")
-        .args(["/C", input])
-        .spawn();
-
-    match result {
+    match spawn_system_shell(input) {
         Ok(mut child) => {
-            child.wait().unwrap();
+            if let Err(e) = child.wait() {
+                println!("Error: {}", e);
+            }
         }
         Err(e) => {
             println!("Error: {}", e);
         }
     }
+}
+
+#[cfg(windows)]
+fn spawn_system_shell(input: &str) -> std::io::Result<std::process::Child> {
+    Command::new("cmd").args(["/C", input]).spawn()
+}
+
+#[cfg(not(windows))]
+fn spawn_system_shell(input: &str) -> std::io::Result<std::process::Child> {
+    Command::new("/bin/sh").args(["-c", input]).spawn()
 }

@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 
 pub enum BuiltinResult {
     Continue,
@@ -30,9 +31,30 @@ pub fn handle_builtin(input: &str) -> BuiltinResult {
             BuiltinResult::Continue
         }
 
+        "ls" => {
+            let path = parts.get(1).copied().unwrap_or(".");
+
+            match fs::read_dir(path) {
+                Ok(entries) => {
+                    let mut names: Vec<String> = entries
+                        .filter_map(|e| e.ok())
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect();
+                    names.sort();
+                    for name in names {
+                        println!("{name}");
+                    }
+                }
+                Err(e) => println!("ls: {e}"),
+            }
+
+            BuiltinResult::Continue
+        }
+
         "help" => {
             println!("Built-in commands:");
             println!("  cd <dir>");
+            println!("  ls [dir]");
             println!("  exit");
             println!("  help");
             println!("  clear");
