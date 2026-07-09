@@ -1,0 +1,12 @@
+# Orbit Shell — friend meetup demo
+# Run: cargo run --release
+# Or:  ./target/release/orbit-shell < demo.txt
+
+help
+ls
+ls | grep rs
+cargo --version
+false
+flightlog
+clear
+dock

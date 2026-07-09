@@ -1,6 +1,9 @@
 [package]
 name = "orbit-shell"
-version = "0.1.0"
-edition = "2024"
+version = "0.3.0"
+edition = "2021"
+description = "Cross-platform shell with orbital UX, native pipes, and flight-log history"
+license = "MIT"
 
 [dependencies]
+rustyline = { version = "15", features = ["derive"] }

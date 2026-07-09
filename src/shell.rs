@@ -1,64 +1,95 @@
-use std::io::{self, Write};
-use std::process::Command;
+use std::env;
+use std::io;
+use std::path::Path;
+use std::time::Instant;
 
-use crate::builtins::{BuiltinResult, handle_builtin};
+use rustyline::config::{CompletionType, Config};
+use rustyline::error::ReadlineError;
+use rustyline::Editor;
 
-pub fn run() {
-    println!("Orbit Shell v0.2");
-    println!("Type 'help' for commands\n");
+use crate::builtins::{handle_builtin, record_flight, should_record_flight, BuiltinResult};
+use crate::completion::OrbitHelper;
+use crate::parser::{parse_pipeline, should_run_builtin};
+use crate::pipe::run_pipeline;
+use crate::style::{self, OrbitStatus, Theme};
+
+pub fn run() -> io::Result<()> {
+    let theme = Theme::from_env();
+    style::print_banner(&theme);
+
+    let config = Config::builder()
+        .completion_type(CompletionType::List)
+        .build();
+
+    let mut editor = Editor::with_config(config).map_err(|error| {
+        io::Error::new(io::ErrorKind::Other, error.to_string())
+    })?;
+    editor.set_helper(Some(OrbitHelper::new(&theme)));
+
+    let history_path = style::history_path();
+    let _ = editor.load_history(&history_path);
+
+    let mut status = OrbitStatus::default();
 
     loop {
-        print_prompt();
+        let cwd = env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
+        let prompt = style::orbit_prompt(&theme, &cwd, &status);
 
-        let input = read_input();
+        let input = match editor.readline(&prompt) {
+            Ok(line) => line,
+            Err(ReadlineError::Interrupted) => {
+                println!();
+                continue;
+            }
+            Err(ReadlineError::Eof) => break,
+            Err(error) => {
+                return Err(io::Error::new(io::ErrorKind::Other, error.to_string()));
+            }
+        };
 
+        let input = input.trim();
         if input.is_empty() {
             continue;
         }
 
-        // check builtins first
-        match handle_builtin(&input) {
-            BuiltinResult::Exit => break,
-            BuiltinResult::Continue => continue,
-            BuiltinResult::NotBuiltin => {}
+        let _ = editor.add_history_entry(input);
+        let _ = editor.save_history(&history_path);
+
+        let started = Instant::now();
+        let stages = parse_pipeline(input);
+        if stages.is_empty() {
+            continue;
         }
 
-        run_command(&input);
-    }
-}
-
-fn print_prompt() {
-    print!("orbit> ");
-    io::stdout().flush().unwrap();
-}
-
-fn read_input() -> String {
-    let mut input = String::new();
-
-    io::stdin().read_line(&mut input).unwrap();
-
-    input.trim().to_string()
-}
-
-fn run_command(input: &str) {
-    match spawn_system_shell(input) {
-        Ok(mut child) => {
-            if let Err(e) = child.wait() {
-                println!("Error: {}", e);
+        if stages.len() == 1 && should_run_builtin(&stages[0]) {
+            match handle_builtin(&stages[0], &theme) {
+                BuiltinResult::Exit => break,
+                BuiltinResult::Continue { code } => {
+                    if should_record_flight(input) {
+                        record_flight(input, started.elapsed());
+                    }
+                    status.record(code);
+                    continue;
+                }
+                BuiltinResult::NotBuiltin => {}
             }
         }
-        Err(e) => {
-            println!("Error: {}", e);
+
+        style::print_trajectory(&theme, &stages);
+
+        let code = match run_pipeline(&stages) {
+            Ok(code) => code,
+            Err(error) => {
+                println!("{}", theme.warn(&format!("trajectory failed: {error}")));
+                1
+            }
+        };
+
+        if should_record_flight(input) {
+            record_flight(input, started.elapsed());
         }
+        status.record(code);
     }
-}
 
-#[cfg(windows)]
-fn spawn_system_shell(input: &str) -> std::io::Result<std::process::Child> {
-    Command::new("cmd").args(["/C", input]).spawn()
-}
-
-#[cfg(not(windows))]
-fn spawn_system_shell(input: &str) -> std::io::Result<std::process::Child> {
-    Command::new("/bin/sh").args(["-c", input]).spawn()
+    Ok(())
 }
