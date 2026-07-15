@@ -1,5 +1,6 @@
 const BUILTIN_COMMANDS: &[&str] = &[
-    "cd", "clear", "cls", "dock", "exit", "flightlog", "help", "log", "ls",
+    "alias", "cd", "clear", "cls", "dock", "exit", "export", "flightlog", "help", "log", "ls",
+    "unalias", "unset",
 ];
 
 pub fn parse_pipeline(input: &str) -> Vec<String> {

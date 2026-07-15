@@ -111,17 +111,46 @@ pub fn orbit_prompt(theme: &Theme, cwd: &Path, status: &OrbitStatus) -> String {
     let home = home_dir().unwrap_or_else(|| PathBuf::from("/"));
     let path = shorten_path(cwd, &home);
     let telemetry = status.render(theme);
+    let branch = git_branch(cwd);
 
     if theme.color {
+        let git_part = match &branch {
+            Some(b) => format!(" {}", theme.accent(&format!("({b})"))),
+            None => String::new(),
+        };
         format!(
-            "{} {} {} {} ",
+            "{} {} {}{} {} ",
             theme.nebula("◉"),
             telemetry,
             theme.plasma(&path),
+            git_part,
             theme.dim("∿")
         )
     } else {
-        format!("(*) [{telemetry}] {path} > ")
+        let git_part = match &branch {
+            Some(b) => format!(" ({b})"),
+            None => String::new(),
+        };
+        format!("(*) [{telemetry}] {path}{git_part} > ")
+    }
+}
+
+fn git_branch(cwd: &Path) -> Option<String> {
+    let mut dir = cwd.to_path_buf();
+    loop {
+        let head = dir.join(".git").join("HEAD");
+        if head.is_file() {
+            let contents = std::fs::read_to_string(&head).ok()?;
+            let contents = contents.trim();
+            if let Some(refpath) = contents.strip_prefix("ref: refs/heads/") {
+                return Some(refpath.to_string());
+            }
+            // Detached HEAD — show short hash
+            return Some(contents.chars().take(7).collect());
+        }
+        if !dir.pop() {
+            return None;
+        }
     }
 }
 

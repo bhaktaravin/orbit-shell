@@ -15,7 +15,8 @@ use crate::parser::current_stage;
 use crate::style::Theme;
 
 const BUILTINS: &[&str] = &[
-    "cd", "clear", "cls", "dock", "exit", "flightlog", "help", "log", "ls",
+    "alias", "cd", "clear", "cls", "dock", "exit", "export", "flightlog", "help", "log", "ls",
+    "unalias", "unset",
 ];
 
 pub struct ConstellationCompleter {

@@ -64,6 +64,16 @@ pub fn handle_builtin(input: &str, theme: &Theme) -> BuiltinResult {
             BuiltinResult::Continue { code: 0 }
         }
 
+        "export" => {
+            let code = handle_export(&parts[1..], theme);
+            BuiltinResult::Continue { code }
+        }
+
+        "unset" => {
+            let code = handle_unset(&parts[1..], theme);
+            BuiltinResult::Continue { code }
+        }
+
         "ls" => {
             let code = list_directory(parts.get(1).copied(), theme);
             BuiltinResult::Continue { code }
@@ -93,19 +103,64 @@ pub fn record_flight(command: &str, duration: Duration) {
     }
 }
 
+fn handle_export(args: &[&str], theme: &Theme) -> i32 {
+    if args.is_empty() {
+        for (key, value) in env::vars() {
+            println!("{key}={value}");
+        }
+        return 0;
+    }
+
+    for arg in args {
+        if let Some((key, value)) = arg.split_once('=') {
+            env::set_var(key, value);
+        } else if let Ok(value) = env::var(arg) {
+            println!("{arg}={value}");
+        } else {
+            println!("{}", theme.warn(&format!("export: {arg} not set")));
+        }
+    }
+    0
+}
+
+fn handle_unset(args: &[&str], theme: &Theme) -> i32 {
+    if args.is_empty() {
+        println!("{}", theme.warn("unset: missing variable name"));
+        return 1;
+    }
+    for arg in args {
+        env::remove_var(arg);
+    }
+    0
+}
+
 fn print_help(theme: &Theme) {
     println!("{}", theme.nebula("Orbit Shell — built-in commands"));
     println!();
     println!("  {}  change directory (no arg = home)", theme.accent("cd <dir>"));
     println!("  {}  list files", theme.accent("ls [dir]"));
+    println!(
+        "  {}  set environment variable (no arg = list all)",
+        theme.accent("export K=V")
+    );
+    println!("  {}  remove environment variable", theme.accent("unset <var>"));
+    println!(
+        "  {}  create alias (no arg = list all)",
+        theme.accent("alias name=cmd")
+    );
+    println!("  {}  remove alias", theme.accent("unalias <name>"));
     println!("  {}  mission log of past commands", theme.accent("flightlog"));
     println!("  {}  clear the viewport", theme.accent("clear"));
     println!("  {}  undock and exit", theme.accent("exit / dock"));
     println!();
+    println!(
+        "{}",
+        theme.dim("Config: ~/.orbitrc (aliases, exports loaded at launch)")
+    );
     println!("{}", theme.dim("Pipes are native: ls | grep orbit | wc -l"));
     println!(
         "{}",
-        theme.dim("Prompt telemetry: ready · stable · debris field · <code>")
+        theme.dim("Prompt: ◉ status path (git-branch) ∿")
     );
     println!(
         "{}",

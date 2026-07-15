@@ -1,5 +1,6 @@
 mod builtins;
 mod completion;
+mod config;
 mod parser;
 mod pipe;
 mod shell;
