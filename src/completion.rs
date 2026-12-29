@@ -15,7 +15,15 @@ use crate::parser::current_stage;
 use crate::style::Theme;
 
 const BUILTINS: &[&str] = &[
-    "cd", "clear", "cls", "dock", "exit", "flightlog", "help", "log", "ls",
+    "cd",
+    "clear",
+    "cls",
+    "dock",
+    "exit",
+    "flightlog",
+    "help",
+    "log",
+    "ls",
 ];
 
 pub struct ConstellationCompleter {
@@ -129,7 +137,7 @@ fn build_command_catalog() -> Vec<String> {
         }
     }
 
-    names.sort_by(|left, right| left.to_lowercase().cmp(&right.to_lowercase()));
+    names.sort_by_key(|name| name.to_lowercase());
     names.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
     names
 }

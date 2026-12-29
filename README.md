@@ -16,8 +16,8 @@ Interactive shell in Rust with an orbital UX — native pipes, persistent histor
 
 | Command | Description |
 |---------|-------------|
-| `cd [dir]` | Change directory (no arg = home) |
-| `ls [dir]` | List files |
+| `cd [dir]` | Change directory (no arg = home, `-` = previous, `~` and quotes work) |
+| `ls [dir]` | List files (flags, globs and multiple paths use the system `ls`) |
 | `flightlog` / `log` | Show recent command history |
 | `clear` / `cls` | Clear the screen |
 | `exit` / `dock` | Exit the shell |

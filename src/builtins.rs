@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::parser::split_words;
 use crate::style::Theme;
 
 pub enum BuiltinResult {
@@ -13,34 +14,27 @@ pub enum BuiltinResult {
 }
 
 pub fn handle_builtin(input: &str, theme: &Theme) -> BuiltinResult {
-    let parts: Vec<&str> = input.split_whitespace().collect();
+    let home = home_dir();
+    let home = home.as_ref().and_then(|path| path.to_str());
+    let Some(parts) = split_words(input, home) else {
+        println!("{}", theme.warn("unclosed quote"));
+        return BuiltinResult::Continue { code: 2 };
+    };
 
     if parts.is_empty() {
         return BuiltinResult::Continue { code: 0 };
     }
 
-    match parts[0] {
+    match parts[0].as_str() {
         "exit" | "dock" => BuiltinResult::Exit,
 
         "cd" => {
-            let code = if parts.len() > 1 {
-                let path = parts[1];
-                if let Err(error) = env::set_current_dir(path) {
+            let code = match change_directory(&parts[1..]) {
+                Ok(()) => 0,
+                Err(error) => {
                     println!("{}", theme.warn(&format!("cd: {error}")));
                     1
-                } else {
-                    0
                 }
-            } else if let Some(home) = home_dir() {
-                if let Err(error) = env::set_current_dir(home) {
-                    println!("{}", theme.warn(&format!("cd: {error}")));
-                    1
-                } else {
-                    0
-                }
-            } else {
-                println!("{}", theme.warn("cd: could not resolve home directory"));
-                1
             };
             BuiltinResult::Continue { code }
         }
@@ -64,13 +58,43 @@ pub fn handle_builtin(input: &str, theme: &Theme) -> BuiltinResult {
             BuiltinResult::Continue { code: 0 }
         }
 
+        // Flags, globs, variables and multiple paths go to the system `ls`.
+        "ls" if needs_system_ls(input, &parts[1..]) => BuiltinResult::NotBuiltin,
+
         "ls" => {
-            let code = list_directory(parts.get(1).copied(), theme);
+            let code = list_directory(parts.get(1).map(String::as_str), theme);
             BuiltinResult::Continue { code }
         }
 
         _ => BuiltinResult::NotBuiltin,
     }
+}
+
+fn needs_system_ls(input: &str, args: &[String]) -> bool {
+    args.len() > 1
+        || args.iter().any(|arg| arg.starts_with('-'))
+        || input.contains(['*', '?', '[', '$', '`'])
+}
+
+fn change_directory(args: &[String]) -> Result<(), String> {
+    let target = match args {
+        [] => home_dir().ok_or("could not resolve home directory")?,
+        [arg] if arg == "-" => env::var_os("OLDPWD")
+            .map(std::path::PathBuf::from)
+            .ok_or("no previous directory")?,
+        [arg] => std::path::PathBuf::from(arg),
+        _ => return Err("too many arguments (quote paths that contain spaces)".to_string()),
+    };
+
+    let previous = env::current_dir();
+    env::set_current_dir(&target).map_err(|error| error.to_string())?;
+    if let Ok(previous) = previous {
+        env::set_var("OLDPWD", previous);
+    }
+    if args.first().is_some_and(|arg| arg == "-") {
+        println!("{}", target.display());
+    }
+    Ok(())
 }
 
 pub fn should_record_flight(input: &str) -> bool {
@@ -96,9 +120,15 @@ pub fn record_flight(command: &str, duration: Duration) {
 fn print_help(theme: &Theme) {
     println!("{}", theme.nebula("Orbit Shell — built-in commands"));
     println!();
-    println!("  {}  change directory (no arg = home)", theme.accent("cd <dir>"));
+    println!(
+        "  {}  change directory (no arg = home)",
+        theme.accent("cd <dir>")
+    );
     println!("  {}  list files", theme.accent("ls [dir]"));
-    println!("  {}  mission log of past commands", theme.accent("flightlog"));
+    println!(
+        "  {}  mission log of past commands",
+        theme.accent("flightlog")
+    );
     println!("  {}  clear the viewport", theme.accent("clear"));
     println!("  {}  undock and exit", theme.accent("exit / dock"));
     println!();
@@ -109,7 +139,9 @@ fn print_help(theme: &Theme) {
     );
     println!(
         "{}",
-        theme.dim("Use ↑/↓ for history · Tab to complete · Ctrl+R to search · → accepts comet trails")
+        theme.dim(
+            "Use ↑/↓ for history · Tab to complete · Ctrl+R to search · → accepts comet trails"
+        )
     );
 }
 
@@ -118,7 +150,10 @@ fn print_flightlog(theme: &Theme) {
     let contents = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(_) => {
-            println!("{}", theme.dim("no flight data yet — launch a command first"));
+            println!(
+                "{}",
+                theme.dim("no flight data yet — launch a command first")
+            );
             return;
         }
     };
@@ -129,7 +164,10 @@ fn print_flightlog(theme: &Theme) {
         .collect();
 
     if entries.is_empty() {
-        println!("{}", theme.dim("no flight data yet — launch a command first"));
+        println!(
+            "{}",
+            theme.dim("no flight data yet — launch a command first")
+        );
         return;
     }
 
@@ -188,7 +226,7 @@ fn list_directory(path: Option<&str>, theme: &Theme) -> i32 {
         })
         .collect();
 
-    names.sort_by(|left, right| left.to_lowercase().cmp(&right.to_lowercase()));
+    names.sort_by_key(|name| name.to_lowercase());
 
     for name in names {
         println!("{name}");
@@ -233,4 +271,22 @@ fn format_elapsed(timestamp: &str) -> String {
 
 fn home_dir() -> Option<std::path::PathBuf> {
     env::var_os("HOME").map(std::path::PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_system_ls;
+    use crate::parser::split_words;
+
+    #[test]
+    fn defers_complex_ls_to_system() {
+        let defers = |input| needs_system_ls(input, &split_words(input, None).unwrap()[1..]);
+        assert!(!defers("ls"));
+        assert!(!defers("ls src"));
+        assert!(!defers("ls \"my dir\""));
+        assert!(defers("ls -la"));
+        assert!(defers("ls *.rs"));
+        assert!(defers("ls $HOME"));
+        assert!(defers("ls src docs"));
+    }
 }

@@ -94,7 +94,10 @@ pub fn print_banner(theme: &Theme) {
             "{}\n{}\n",
             theme.nebula("    ╭─────────────────────────────────────╮"),
             theme.nebula("    │  ◉  ORBIT SHELL  ·  trajectory mode │")
-        ) + &format!("{}\n", theme.nebula("    ╰─────────────────────────────────────╯"))
+        ) + &format!(
+            "{}\n",
+            theme.nebula("    ╰─────────────────────────────────────╯")
+        )
     } else {
         "    +-------------------------------------+\n\
          |  (*) ORBIT SHELL  -  trajectory mode |\n\
@@ -103,7 +106,10 @@ pub fn print_banner(theme: &Theme) {
     };
 
     print!("{art}");
-    println!("{}", theme.dim("native pipes · flight log · type 'help' to dock"));
+    println!(
+        "{}",
+        theme.dim("native pipes · flight log · type 'help' to dock")
+    );
     println!();
 }
 
@@ -130,10 +136,7 @@ pub fn print_trajectory(theme: &Theme, stages: &[String]) {
         return;
     }
 
-    let chain: Vec<String> = stages
-        .iter()
-        .map(|stage| theme.accent(stage))
-        .collect();
+    let chain: Vec<String> = stages.iter().map(|stage| theme.accent(stage)).collect();
 
     let arrow = if theme.color { " ══▶ " } else { " -> " };
     println!("{}", theme.dim(&format!("∿ {}", chain.join(arrow))));
