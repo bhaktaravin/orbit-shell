@@ -1,6 +1,8 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use crate::parser::Command;
+
 #[derive(Clone)]
 pub struct Theme {
     pub color: bool,
@@ -75,6 +77,10 @@ pub struct OrbitStatus {
 }
 
 impl OrbitStatus {
+    pub fn code(&self) -> i32 {
+        self.last_code.unwrap_or(0)
+    }
+
     pub fn record(&mut self, code: i32) {
         self.last_code = Some(code);
     }
@@ -131,12 +137,15 @@ pub fn orbit_prompt(theme: &Theme, cwd: &Path, status: &OrbitStatus) -> String {
     }
 }
 
-pub fn print_trajectory(theme: &Theme, stages: &[String]) {
+pub fn print_trajectory(theme: &Theme, stages: &[Command]) {
     if stages.len() < 2 {
         return;
     }
 
-    let chain: Vec<String> = stages.iter().map(|stage| theme.accent(stage)).collect();
+    let chain: Vec<String> = stages
+        .iter()
+        .map(|stage| theme.accent(&stage.source))
+        .collect();
 
     let arrow = if theme.color { " ══▶ " } else { " -> " };
     println!("{}", theme.dim(&format!("∿ {}", chain.join(arrow))));
