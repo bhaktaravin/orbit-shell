@@ -9,7 +9,7 @@ Interactive shell in Rust with an orbital UX — native pipes, persistent histor
 - **Constellation tab completion** — completes built-ins, `$PATH` commands, and file paths
 - **Comet trails** — ghost-text suggestions from history (press `→` to accept)
 - **Flight log** — `flightlog` shows numbered missions with timestamps and duration
-- **Native pipes** — pipelines are wired in-process, not delegated to `/bin/sh`
+- **Native parsing** — pipes, `&&` / `||` / `;`, redirects, variables, `$(…)` and globs run in-process; loops, subshells and other advanced syntax fall back to `sh` (`cmd` on Windows)
 - **Line editing** — up/down history and Ctrl+R search via rustyline
 
 ## Built-ins
@@ -17,10 +17,12 @@ Interactive shell in Rust with an orbital UX — native pipes, persistent histor
 | Command | Description |
 |---------|-------------|
 | `cd [dir]` | Change directory (no arg = home, `-` = previous, `~` and quotes work) |
-| `ls [dir]` | List files (flags, globs and multiple paths use the system `ls`) |
+| `ls [dir]` | List files (flags, files and multiple paths use the system `ls`) |
+| `export NAME=value` | Set a variable (`export` alone lists them) |
+| `unset NAME` | Remove a variable |
 | `flightlog` / `log` | Show recent command history |
 | `clear` / `cls` | Clear the screen |
-| `exit` / `dock` | Exit the shell |
+| `exit [code]` / `dock` | Exit the shell (no code = last exit code) |
 | `help` | Show built-in commands |
 
 ## Building
@@ -45,7 +47,7 @@ Run the shell, then walk through these — each one shows off a different featur
 help                              # orbital help screen
 ls                                # built-in, prompt turns "stable"
 ls | grep rs                      # trajectory preview fires
-cd /tmp && pwd                    # shell operators work (not trapped by builtins)
+cd /tmp && pwd                    # chains run natively, so the cd sticks
 cargo --version                   # external commands via PATH
 false                             # prompt shows "debris field · 1"
 flightlog                         # mission log with duration column
@@ -78,5 +80,6 @@ cargo run --release < demo.txt
 - ~~Orbital status bar~~ — exit-code telemetry in the prompt
 - ~~Comet trails~~ — ghost text from history with `→` to accept
 - ~~Constellation tab completion~~ — built-ins, PATH commands, and paths
-- Redirection parsing (`>`, `>>`, `2>&1`) without `sh -c`
-- Builtin-aware first stage in pipelines (`ls | grep` runs Rust `ls`)
+- ~~Native parsing~~ — redirects, chains, variables and globs without `sh -c`
+- ~~Builtin-aware pipelines~~ — `ls | grep` runs the Rust `ls`
+- Aliases and a `~/.orbitrc` config file

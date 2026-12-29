@@ -7,13 +7,13 @@ use rustyline::config::{CompletionType, Config};
 use rustyline::error::ReadlineError;
 use rustyline::Editor;
 
-use crate::builtins::{handle_builtin, record_flight, should_record_flight, BuiltinResult};
+use crate::builtins::{record_flight, should_record_flight};
 use crate::completion::OrbitHelper;
-use crate::parser::{parse_pipeline, should_run_builtin};
-use crate::pipe::run_pipeline;
+use crate::parser::{parse, ParseError};
+use crate::pipe::{run_in_system_shell, run_steps, Outcome};
 use crate::style::{self, OrbitStatus, Theme};
 
-pub fn run() -> io::Result<()> {
+pub fn run() -> io::Result<i32> {
     let theme = Theme::from_env();
     style::print_banner(&theme);
 
@@ -22,6 +22,10 @@ pub fn run() -> io::Result<()> {
     // Scripted input keeps the default so Ctrl+C ends the whole run.
     if io::stdin().is_terminal() {
         ctrlc::set_handler(|| {}).map_err(|error| io::Error::other(error.to_string()))?;
+    }
+
+    if let Ok(cwd) = env::current_dir() {
+        env::set_var("PWD", cwd);
     }
 
     let config = Config::builder()
@@ -62,40 +66,25 @@ pub fn run() -> io::Result<()> {
         let _ = editor.save_history(&history_path);
 
         let started = Instant::now();
-        let stages = parse_pipeline(input);
-        if stages.is_empty() {
-            continue;
-        }
-
-        if stages.len() == 1 && should_run_builtin(&stages[0]) {
-            match handle_builtin(&stages[0], &theme) {
-                BuiltinResult::Exit => break,
-                BuiltinResult::Continue { code } => {
-                    if should_record_flight(input) {
-                        record_flight(input, started.elapsed());
-                    }
-                    status.record(code);
-                    continue;
-                }
-                BuiltinResult::NotBuiltin => {}
-            }
-        }
-
-        style::print_trajectory(&theme, &stages);
-
-        let code = match run_pipeline(&stages) {
-            Ok(code) => code,
-            Err(error) => {
-                println!("{}", theme.warn(&format!("trajectory failed: {error}")));
-                1
+        let outcome = match parse(input) {
+            Ok(steps) if steps.is_empty() => continue,
+            Ok(steps) => run_steps(&steps, status.code(), &theme),
+            Err(ParseError::NeedsSh) => Outcome::Finished(run_in_system_shell(input)),
+            Err(ParseError::Syntax(message)) => {
+                eprintln!("{}", theme.warn(&message));
+                Outcome::Finished(2)
             }
         };
 
+        let code = match outcome {
+            Outcome::Exit(code) => return Ok(code),
+            Outcome::Finished(code) => code,
+        };
         if should_record_flight(input) {
             record_flight(input, started.elapsed());
         }
         status.record(code);
     }
 
-    Ok(())
+    Ok(0)
 }

@@ -11,20 +11,9 @@ use rustyline::Context;
 use rustyline::Result;
 use rustyline::{Completer as CompleterDerive, Helper, Hinter as HinterDerive, Validator};
 
+use crate::builtins;
 use crate::parser::current_stage;
 use crate::style::Theme;
-
-const BUILTINS: &[&str] = &[
-    "cd",
-    "clear",
-    "cls",
-    "dock",
-    "exit",
-    "flightlog",
-    "help",
-    "log",
-    "ls",
-];
 
 pub struct ConstellationCompleter {
     filename: FilenameCompleter,
@@ -129,7 +118,10 @@ fn word_at(text: &str, pos: usize) -> (usize, &str) {
 }
 
 fn build_command_catalog() -> Vec<String> {
-    let mut names: Vec<String> = BUILTINS.iter().map(|name| (*name).to_string()).collect();
+    let mut names: Vec<String> = builtins::NAMES
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
 
     if let Some(paths) = env::var_os("PATH") {
         for dir in env::split_paths(&paths) {

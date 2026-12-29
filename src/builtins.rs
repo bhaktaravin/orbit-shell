@@ -1,88 +1,117 @@
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::Path;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::parser::split_words;
+use crate::parser::is_name;
 use crate::style::Theme;
 
+pub const NAMES: &[&str] = &[
+    "cd",
+    "clear",
+    "cls",
+    "dock",
+    "exit",
+    "export",
+    "flightlog",
+    "help",
+    "log",
+    "ls",
+    "unset",
+];
+
 pub enum BuiltinResult {
-    Continue { code: i32 },
-    Exit,
-    NotBuiltin,
+    Continue(i32),
+    Exit(i32),
 }
 
-pub fn handle_builtin(input: &str, theme: &Theme) -> BuiltinResult {
-    let home = home_dir();
-    let home = home.as_ref().and_then(|path| path.to_str());
-    let Some(parts) = split_words(input, home) else {
-        println!("{}", theme.warn("unclosed quote"));
-        return BuiltinResult::Continue { code: 2 };
+pub struct Context<'a> {
+    pub theme: &'a Theme,
+    pub last_code: i32,
+    /// Output goes to the shell's own stdout, not to a pipe or file.
+    pub to_screen: bool,
+    /// Must not change the shell's directory, variables or lifetime.
+    pub isolated: bool,
+    pub out: &'a mut dyn Write,
+    pub err: &'a mut dyn Write,
+}
+
+/// Whether a built-in runs this command. `ls` with flags, files or several
+/// paths is left to the system `ls`.
+pub fn handles(args: &[String], needs_sh: bool) -> bool {
+    match args {
+        [name, rest @ ..] if name == "ls" => match rest {
+            [] => !needs_sh,
+            [path] => {
+                let is_file = Path::new(path).exists() && !Path::new(path).is_dir();
+                !needs_sh && !path.starts_with('-') && !is_file
+            }
+            _ => false,
+        },
+        [name, ..] => NAMES.contains(&name.as_str()),
+        [] => false,
+    }
+}
+
+pub fn run(args: &[String], context: &mut Context) -> BuiltinResult {
+    let (name, args) = (args[0].as_str(), &args[1..]);
+
+    if matches!(name, "exit" | "dock") {
+        let code = match args.first().map(|code| code.parse::<i32>()) {
+            None => context.last_code,
+            Some(Ok(code)) => code,
+            Some(Err(_)) => {
+                let message = format!("{name}: exit code must be a number");
+                let _ = writeln!(context.err, "{}", context.theme.warn(&message));
+                return BuiltinResult::Continue(2);
+            }
+        };
+        return if context.isolated {
+            BuiltinResult::Continue(code)
+        } else {
+            BuiltinResult::Exit(code)
+        };
+    }
+
+    let result = match name {
+        "cd" if context.isolated => Ok(()),
+        "cd" => change_directory(args, context.out),
+        "export" => export(args, context),
+        "unset" => unset(args, context),
+        "help" => print_help(context.theme, context.out).map_err(|error| error.to_string()),
+        "clear" | "cls" => {
+            let text = if context.theme.color {
+                "\x1b[2J\x1b[1;1H"
+            } else {
+                "\n\n\n\n\n"
+            };
+            write!(context.out, "{text}").map_err(|error| error.to_string())
+        }
+        "flightlog" | "log" => {
+            print_flightlog(context.theme, context.out).map_err(|error| error.to_string())
+        }
+        "ls" => list_directory(args.first(), context).map_err(|error| error.to_string()),
+        _ => Err("not a built-in".to_string()),
     };
 
-    if parts.is_empty() {
-        return BuiltinResult::Continue { code: 0 };
-    }
-
-    match parts[0].as_str() {
-        "exit" | "dock" => BuiltinResult::Exit,
-
-        "cd" => {
-            let code = match change_directory(&parts[1..]) {
-                Ok(()) => 0,
-                Err(error) => {
-                    println!("{}", theme.warn(&format!("cd: {error}")));
-                    1
-                }
-            };
-            BuiltinResult::Continue { code }
+    match result {
+        Ok(()) => BuiltinResult::Continue(0),
+        Err(message) => {
+            let message = format!("{name}: {message}");
+            let _ = writeln!(context.err, "{}", context.theme.warn(&message));
+            BuiltinResult::Continue(1)
         }
-
-        "help" => {
-            print_help(theme);
-            BuiltinResult::Continue { code: 0 }
-        }
-
-        "clear" | "cls" => {
-            if theme.color {
-                print!("\x1b[2J\x1b[1;1H");
-            } else {
-                print!("\n\n\n\n\n");
-            }
-            BuiltinResult::Continue { code: 0 }
-        }
-
-        "flightlog" | "log" => {
-            print_flightlog(theme);
-            BuiltinResult::Continue { code: 0 }
-        }
-
-        // Flags, globs, variables and multiple paths go to the system `ls`.
-        "ls" if needs_system_ls(input, &parts[1..]) => BuiltinResult::NotBuiltin,
-
-        "ls" => {
-            let code = list_directory(parts.get(1).map(String::as_str), theme);
-            BuiltinResult::Continue { code }
-        }
-
-        _ => BuiltinResult::NotBuiltin,
     }
 }
 
-fn needs_system_ls(input: &str, args: &[String]) -> bool {
-    args.len() > 1
-        || args.iter().any(|arg| arg.starts_with('-'))
-        || input.contains(['*', '?', '[', '$', '`'])
-}
-
-fn change_directory(args: &[String]) -> Result<(), String> {
+fn change_directory(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let target = match args {
         [] => home_dir().ok_or("could not resolve home directory")?,
         [arg] if arg == "-" => env::var_os("OLDPWD")
-            .map(std::path::PathBuf::from)
+            .map(PathBuf::from)
             .ok_or("no previous directory")?,
-        [arg] => std::path::PathBuf::from(arg),
+        [arg] => PathBuf::from(arg),
         _ => return Err("too many arguments (quote paths that contain spaces)".to_string()),
     };
 
@@ -91,8 +120,50 @@ fn change_directory(args: &[String]) -> Result<(), String> {
     if let Ok(previous) = previous {
         env::set_var("OLDPWD", previous);
     }
+    if let Ok(current) = env::current_dir() {
+        env::set_var("PWD", current);
+    }
     if args.first().is_some_and(|arg| arg == "-") {
-        println!("{}", target.display());
+        let _ = writeln!(out, "{}", target.display());
+    }
+    Ok(())
+}
+
+fn export(args: &[String], context: &mut Context) -> Result<(), String> {
+    if args.is_empty() {
+        let mut variables: Vec<_> = env::vars_os().collect();
+        variables.sort();
+        for (name, value) in variables {
+            let (name, value) = (name.to_string_lossy(), value.to_string_lossy());
+            writeln!(context.out, "{name}={value}").map_err(|error| error.to_string())?;
+        }
+        return Ok(());
+    }
+
+    for arg in args {
+        let (name, value) = match arg.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (arg.as_str(), None),
+        };
+        if !is_name(name) {
+            return Err(format!("not a valid name: {name}"));
+        }
+        // Every variable is already exported, so a bare name changes nothing.
+        if let (Some(value), false) = (value, context.isolated) {
+            env::set_var(name, value);
+        }
+    }
+    Ok(())
+}
+
+fn unset(args: &[String], context: &Context) -> Result<(), String> {
+    for name in args {
+        if !is_name(name) {
+            return Err(format!("not a valid name: {name}"));
+        }
+        if !context.isolated {
+            env::remove_var(name);
+        }
     }
     Ok(())
 }
@@ -117,44 +188,59 @@ pub fn record_flight(command: &str, duration: Duration) {
     }
 }
 
-fn print_help(theme: &Theme) {
-    println!("{}", theme.nebula("Orbit Shell — built-in commands"));
-    println!();
-    println!(
+fn print_help(theme: &Theme, out: &mut dyn Write) -> io::Result<()> {
+    writeln!(out, "{}", theme.nebula("Orbit Shell — built-in commands"))?;
+    writeln!(out)?;
+    writeln!(
+        out,
         "  {}  change directory (no arg = home)",
         theme.accent("cd <dir>")
-    );
-    println!("  {}  list files", theme.accent("ls [dir]"));
-    println!(
+    )?;
+    writeln!(out, "  {}  list files", theme.accent("ls [dir]"))?;
+    writeln!(
+        out,
         "  {}  mission log of past commands",
         theme.accent("flightlog")
-    );
-    println!("  {}  clear the viewport", theme.accent("clear"));
-    println!("  {}  undock and exit", theme.accent("exit / dock"));
-    println!();
-    println!("{}", theme.dim("Pipes are native: ls | grep orbit | wc -l"));
-    println!(
+    )?;
+    writeln!(
+        out,
+        "  {}  set or remove a variable",
+        theme.accent("export NAME=value / unset NAME")
+    )?;
+    writeln!(out, "  {}  clear the viewport", theme.accent("clear"))?;
+    writeln!(out, "  {}  undock and exit", theme.accent("exit / dock"))?;
+    writeln!(out)?;
+    writeln!(
+        out,
+        "{}",
+        theme.dim("Pipes are native: ls | grep orbit | wc -l")
+    )?;
+    writeln!(
+        out,
         "{}",
         theme.dim("Prompt telemetry: ready · stable · debris field · <code>")
-    );
-    println!(
+    )?;
+    writeln!(
+        out,
         "{}",
         theme.dim(
             "Use ↑/↓ for history · Tab to complete · Ctrl+R to search · → accepts comet trails"
         )
-    );
+    )?;
+    Ok(())
 }
 
-fn print_flightlog(theme: &Theme) {
+fn print_flightlog(theme: &Theme, out: &mut dyn Write) -> io::Result<()> {
     let path = crate::style::flightlog_path();
     let contents = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(_) => {
-            println!(
+            writeln!(
+                out,
                 "{}",
                 theme.dim("no flight data yet — launch a command first")
-            );
-            return;
+            )?;
+            return Ok(());
         }
     };
 
@@ -164,15 +250,20 @@ fn print_flightlog(theme: &Theme) {
         .collect();
 
     if entries.is_empty() {
-        println!(
+        writeln!(
+            out,
             "{}",
             theme.dim("no flight data yet — launch a command first")
-        );
-        return;
+        )?;
+        return Ok(());
     }
 
-    println!("{}", theme.nebula("Mission log"));
-    println!("{}", theme.dim("────────────────────────────────────────"));
+    writeln!(out, "{}", theme.nebula("Mission log"))?;
+    writeln!(
+        out,
+        "{}",
+        theme.dim("────────────────────────────────────────")
+    )?;
 
     let start = entries.len().saturating_sub(20);
     for (offset, line) in entries[start..].iter().enumerate() {
@@ -182,57 +273,53 @@ fn print_flightlog(theme: &Theme) {
             [timestamp, command, duration] => {
                 let when = format_elapsed(timestamp);
                 let elapsed = format_duration(duration);
-                println!(
+                writeln!(
+                    out,
                     "{} {} {} {}",
                     theme.plasma(&format!("#{mission:03}")),
                     theme.dim(&when),
                     theme.accent(&elapsed),
                     command
-                );
+                )?;
             }
             [timestamp, command] => {
                 let when = format_elapsed(timestamp);
-                println!(
+                writeln!(
+                    out,
                     "{} {} {}",
                     theme.plasma(&format!("#{mission:03}")),
                     theme.dim(&when),
                     command
-                );
+                )?;
             }
-            _ => println!("{} {}", theme.plasma(&format!("#{mission:03}")), line),
+            _ => writeln!(out, "{} {}", theme.plasma(&format!("#{mission:03}")), line)?,
         }
     }
+    Ok(())
 }
 
-fn list_directory(path: Option<&str>, theme: &Theme) -> i32 {
-    let target = path.map(Path::new).unwrap_or_else(|| Path::new("."));
-    let entries = match fs::read_dir(target) {
-        Ok(entries) => entries,
-        Err(error) => {
-            println!("{}", theme.warn(&format!("ls: {error}")));
-            return 1;
+fn list_directory(path: Option<&String>, context: &mut Context) -> io::Result<()> {
+    let target = path.map_or(".", String::as_str);
+    let mut names = Vec::new();
+    for entry in fs::read_dir(target)?.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if context.to_screen {
+            names.push((name, entry.path().is_dir()));
+        } else if !name.starts_with('.') {
+            // Other programs get what the system `ls` would send them.
+            names.push((name, false));
         }
-    };
-
-    let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.ok())
-        .map(|entry| {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if entry.path().is_dir() {
-                theme.plasma(&format!("{name}/"))
-            } else {
-                name
-            }
-        })
-        .collect();
-
-    names.sort_by_key(|name| name.to_lowercase());
-
-    for name in names {
-        println!("{name}");
     }
+    names.sort_by_key(|(name, _)| name.to_lowercase());
 
-    0
+    for (name, is_dir) in names {
+        if is_dir {
+            writeln!(context.out, "{}", context.theme.plasma(&format!("{name}/")))?;
+        } else {
+            writeln!(context.out, "{name}")?;
+        }
+    }
+    Ok(())
 }
 
 fn format_duration(duration: &str) -> String {
@@ -269,24 +356,25 @@ fn format_elapsed(timestamp: &str) -> String {
     }
 }
 
-fn home_dir() -> Option<std::path::PathBuf> {
-    env::var_os("HOME").map(std::path::PathBuf::from)
+fn home_dir() -> Option<PathBuf> {
+    env::var_os("HOME").map(PathBuf::from)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::needs_system_ls;
-    use crate::parser::split_words;
+    use super::handles;
 
     #[test]
-    fn defers_complex_ls_to_system() {
-        let defers = |input| needs_system_ls(input, &split_words(input, None).unwrap()[1..]);
-        assert!(!defers("ls"));
-        assert!(!defers("ls src"));
-        assert!(!defers("ls \"my dir\""));
-        assert!(defers("ls -la"));
-        assert!(defers("ls *.rs"));
-        assert!(defers("ls $HOME"));
-        assert!(defers("ls src docs"));
+    fn leaves_complex_ls_to_system() {
+        let handles = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+            handles(&args, false)
+        };
+        assert!(handles(&["ls"]));
+        assert!(handles(&["ls", "src"]));
+        assert!(!handles(&["ls", "-la"]));
+        assert!(!handles(&["ls", "src", "docs"]));
+        assert!(!handles(&["ls", "Cargo.toml"]));
+        assert!(!handles(&["cargo"]));
     }
 }

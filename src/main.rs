@@ -1,13 +1,17 @@
 mod builtins;
 mod completion;
+mod expand;
 mod parser;
 mod pipe;
 mod shell;
 mod style;
 
 fn main() {
-    if let Err(error) = shell::run() {
-        eprintln!("orbit-shell: {error}");
-        std::process::exit(1);
+    match shell::run() {
+        Ok(code) => std::process::exit(code),
+        Err(error) => {
+            eprintln!("orbit-shell: {error}");
+            std::process::exit(1);
+        }
     }
 }
