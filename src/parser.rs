@@ -1,5 +1,13 @@
 const BUILTIN_COMMANDS: &[&str] = &[
-    "cd", "clear", "cls", "dock", "exit", "flightlog", "help", "log", "ls",
+    "cd",
+    "clear",
+    "cls",
+    "dock",
+    "exit",
+    "flightlog",
+    "help",
+    "log",
+    "ls",
 ];
 
 /// Splits a line into pipeline stages. Lines that chain commands with `&&`,

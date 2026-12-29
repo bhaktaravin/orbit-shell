@@ -28,9 +28,8 @@ pub fn run() -> io::Result<()> {
         .completion_type(CompletionType::List)
         .build();
 
-    let mut editor = Editor::with_config(config).map_err(|error| {
-        io::Error::new(io::ErrorKind::Other, error.to_string())
-    })?;
+    let mut editor =
+        Editor::with_config(config).map_err(|error| io::Error::other(error.to_string()))?;
     editor.set_helper(Some(OrbitHelper::new(&theme)));
 
     let history_path = style::history_path();
@@ -50,7 +49,7 @@ pub fn run() -> io::Result<()> {
             }
             Err(ReadlineError::Eof) => break,
             Err(error) => {
-                return Err(io::Error::new(io::ErrorKind::Other, error.to_string()));
+                return Err(io::Error::other(error.to_string()));
             }
         };
 

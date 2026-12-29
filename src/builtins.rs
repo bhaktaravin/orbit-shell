@@ -120,9 +120,15 @@ pub fn record_flight(command: &str, duration: Duration) {
 fn print_help(theme: &Theme) {
     println!("{}", theme.nebula("Orbit Shell — built-in commands"));
     println!();
-    println!("  {}  change directory (no arg = home)", theme.accent("cd <dir>"));
+    println!(
+        "  {}  change directory (no arg = home)",
+        theme.accent("cd <dir>")
+    );
     println!("  {}  list files", theme.accent("ls [dir]"));
-    println!("  {}  mission log of past commands", theme.accent("flightlog"));
+    println!(
+        "  {}  mission log of past commands",
+        theme.accent("flightlog")
+    );
     println!("  {}  clear the viewport", theme.accent("clear"));
     println!("  {}  undock and exit", theme.accent("exit / dock"));
     println!();
@@ -133,7 +139,9 @@ fn print_help(theme: &Theme) {
     );
     println!(
         "{}",
-        theme.dim("Use ↑/↓ for history · Tab to complete · Ctrl+R to search · → accepts comet trails")
+        theme.dim(
+            "Use ↑/↓ for history · Tab to complete · Ctrl+R to search · → accepts comet trails"
+        )
     );
 }
 
@@ -142,7 +150,10 @@ fn print_flightlog(theme: &Theme) {
     let contents = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(_) => {
-            println!("{}", theme.dim("no flight data yet — launch a command first"));
+            println!(
+                "{}",
+                theme.dim("no flight data yet — launch a command first")
+            );
             return;
         }
     };
@@ -153,7 +164,10 @@ fn print_flightlog(theme: &Theme) {
         .collect();
 
     if entries.is_empty() {
-        println!("{}", theme.dim("no flight data yet — launch a command first"));
+        println!(
+            "{}",
+            theme.dim("no flight data yet — launch a command first")
+        );
         return;
     }
 
@@ -212,7 +226,7 @@ fn list_directory(path: Option<&str>, theme: &Theme) -> i32 {
         })
         .collect();
 
-    names.sort_by(|left, right| left.to_lowercase().cmp(&right.to_lowercase()));
+    names.sort_by_key(|name| name.to_lowercase());
 
     for name in names {
         println!("{name}");
