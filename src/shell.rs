@@ -1,5 +1,5 @@
 use std::env;
-use std::io;
+use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::time::Instant;
 
@@ -16,6 +16,13 @@ use crate::style::{self, OrbitStatus, Theme};
 pub fn run() -> io::Result<()> {
     let theme = Theme::from_env();
     style::print_banner(&theme);
+
+    // Ctrl+C should stop the running command, not the shell. A handler, unlike
+    // ignoring the signal, is reset in child processes, so they still stop.
+    // Scripted input keeps the default so Ctrl+C ends the whole run.
+    if io::stdin().is_terminal() {
+        ctrlc::set_handler(|| {}).map_err(|error| io::Error::other(error.to_string()))?;
+    }
 
     let config = Config::builder()
         .completion_type(CompletionType::List)

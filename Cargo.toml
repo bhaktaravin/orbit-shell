@@ -6,4 +6,5 @@ description = "Cross-platform shell with orbital UX, native pipes, and flight-lo
 license = "MIT"
 
 [dependencies]
+ctrlc = "3.5.4"
 rustyline = { version = "15", features = ["derive"] }
